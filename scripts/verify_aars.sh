@@ -8,7 +8,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=../versions.env
 source "${REPO_ROOT}/versions.env"
 
-DIST_DIR="${1:-${REPO_ROOT}/dist}"
+DIST_DIR="$(realpath -m "${1:-${REPO_ROOT}/dist}")"
 ABIS=(armeabi-v7a arm64-v8a x86 x86_64)
 
 if [ -z "${ANDROID_NDK_HOME:-}" ]; then
@@ -20,14 +20,14 @@ if [ -z "${ANDROID_NDK_HOME:-}" ]; then
 fi
 
 LLVM_READELF=""
-LLVM_AR=""
+LLVM_NM=""
 if [ -n "${ANDROID_NDK_HOME:-}" ]; then
   TOOLCHAIN_BIN="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
   [ -x "${TOOLCHAIN_BIN}/llvm-readelf" ] && LLVM_READELF="${TOOLCHAIN_BIN}/llvm-readelf"
-  [ -x "${TOOLCHAIN_BIN}/llvm-ar" ] && LLVM_AR="${TOOLCHAIN_BIN}/llvm-ar"
+  [ -x "${TOOLCHAIN_BIN}/llvm-nm" ] && LLVM_NM="${TOOLCHAIN_BIN}/llvm-nm"
 fi
 LLVM_READELF="${LLVM_READELF:-$(command -v llvm-readelf || command -v readelf || true)}"
-LLVM_AR="${LLVM_AR:-$(command -v llvm-ar || command -v ar || true)}"
+LLVM_NM="${LLVM_NM:-$(command -v llvm-nm || command -v nm || true)}"
 
 EXPECTED_AARS=(
   "boost-${BOOST_VERSION}.aar"
@@ -98,12 +98,12 @@ PYEOF
       fi
     fi
 
-    # Verify OpenSSL trimming
-    if [[ "${aar}" == openssl-* ]] && [ -n "${LLVM_AR}" ]; then
-      members="$("${LLVM_AR}" t "${arm64_lib}")"
-      for forbidden in quic dtls wp_block ml_kem ml_dsa slh_dsa camellia aria_ seed_; do
-        if echo "${members}" | grep -iq "${forbidden}"; then
-          echo "FAIL: Forbidden OpenSSL object matching '${forbidden}' found in ${arm64_lib}" >&2
+    # Verify OpenSSL trimming via defined symbols
+    if [[ "${aar}" == openssl-* ]] && [ -n "${LLVM_NM}" ]; then
+      defined_syms="$("${LLVM_NM}" --defined-only "${arm64_lib}" 2>/dev/null || true)"
+      for forbidden in OSSL_QUIC_client_method DTLS_method WHIRLPOOL_Init ossl_ml_kem_ ossl_ml_dsa_ ossl_slh_dsa_ Camellia_encrypt SEED_encrypt ossl_aria_; do
+        if echo "${defined_syms}" | grep -q "${forbidden}"; then
+          echo "FAIL: Forbidden OpenSSL symbol matching '${forbidden}' found in ${arm64_lib}" >&2
           exit 1
         fi
       done

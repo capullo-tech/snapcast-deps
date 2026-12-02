@@ -8,8 +8,8 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=../versions.env
 source "${REPO_ROOT}/versions.env"
 
-STAGE_ROOT="${1:-${REPO_ROOT}/build/stage}"
-DIST_DIR="${2:-${REPO_ROOT}/dist}"
+STAGE_ROOT="$(realpath -m "${1:-${REPO_ROOT}/build/stage}")"
+DIST_DIR="$(realpath -m "${2:-${REPO_ROOT}/dist}")"
 DOWNLOAD_DIR="${REPO_ROOT}/downloads"
 PKG_WORK="${REPO_ROOT}/build/package"
 

@@ -279,5 +279,8 @@ fetch_and_extract openssl "${OPENSSL_URL}" "openssl-${OPENSSL_VERSION}.tar.gz"
   make install_dev
 )
 
+echo ">>> Stripping debug symbols from staged static archives (${ABI})"
+"${TOOLCHAIN_BIN}/llvm-strip" --strip-debug "${STAGE_PREFIX}/lib/"*.a
+
 echo ">>> Staged libraries for ${ABI}:"
 ls -lh "${STAGE_PREFIX}/lib/"*.a
