@@ -36,9 +36,8 @@ jobs:
           yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "ndk;${{ steps.versions.outputs.ndk_version }}"
 
       - name: Build native libraries for ${{ matrix.abi }}
-        env:
-          ANDROID_NDK_HOME: "${{ env.ANDROID_HOME }}/ndk/${{ steps.versions.outputs.ndk_version }}"
         run: |
+          export ANDROID_NDK_HOME="${ANDROID_HOME}/ndk/${{ steps.versions.outputs.ndk_version }}"
           chmod +x scripts/build_abi.sh
           ./scripts/build_abi.sh "${{ matrix.abi }}"
 
@@ -89,9 +88,8 @@ jobs:
           ./scripts/package_aars.sh build/stage dist
 
       - name: Verify Prefab AARs
-        env:
-          ANDROID_NDK_HOME: "${{ env.ANDROID_HOME }}/ndk/${{ steps.versions.outputs.ndk_version }}"
         run: |
+          export ANDROID_NDK_HOME="${ANDROID_HOME}/ndk/${{ steps.versions.outputs.ndk_version }}"
           ./scripts/verify_aars.sh dist
 
       - name: Upload packaged AARs artifact
