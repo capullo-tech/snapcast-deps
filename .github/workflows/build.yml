@@ -1,0 +1,139 @@
+name: Build Android Prefab Dependencies
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-abi:
+    name: Build (${{ matrix.abi }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [armeabi-v7a, arm64-v8a, x86, x86_64]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Load pinned versions
+        id: versions
+        run: |
+          source versions.env
+          echo "ndk_version=${NDK_VERSION}" >> "${GITHUB_OUTPUT}"
+
+      - name: Install build tools & Android NDK ${{ steps.versions.outputs.ndk_version }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build cmake perl curl xz-utils zip unzip
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "ndk;${{ steps.versions.outputs.ndk_version }}"
+
+      - name: Build native libraries for ${{ matrix.abi }}
+        env:
+          ANDROID_NDK_HOME: "${{ env.ANDROID_HOME }}/ndk/${{ steps.versions.outputs.ndk_version }}"
+        run: |
+          chmod +x scripts/build_abi.sh
+          ./scripts/build_abi.sh "${{ matrix.abi }}"
+
+      - name: Upload staged libraries (${{ matrix.abi }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage-${{ matrix.abi }}
+          path: build/stage/${{ matrix.abi }}
+          retention-days: 7
+
+  package:
+    name: Package & Verify Prefab AARs
+    needs: build-abi
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Load pinned versions
+        id: versions
+        run: |
+          source versions.env
+          echo "ndk_version=${NDK_VERSION}" >> "${GITHUB_OUTPUT}"
+
+      - name: Install packaging tools & Android NDK ${{ steps.versions.outputs.ndk_version }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl xz-utils zip unzip python3
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "ndk;${{ steps.versions.outputs.ndk_version }}"
+
+      - name: Download all staged ABI artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: stage-*
+          path: build/stage-raw
+
+      - name: Arrange staged directories
+        run: |
+          mkdir -p build/stage
+          for abi in armeabi-v7a arm64-v8a x86 x86_64; do
+            mv "build/stage-raw/stage-${abi}" "build/stage/${abi}"
+          done
+
+      - name: Package Prefab AARs
+        run: |
+          chmod +x scripts/package_aars.sh scripts/verify_aars.sh
+          ./scripts/package_aars.sh build/stage dist
+
+      - name: Verify Prefab AARs
+        env:
+          ANDROID_NDK_HOME: "${{ env.ANDROID_HOME }}/ndk/${{ steps.versions.outputs.ndk_version }}"
+        run: |
+          ./scripts/verify_aars.sh dist
+
+      - name: Upload packaged AARs artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: snapcast-deps-aars
+          path: dist/
+          retention-days: 14
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          source versions.env
+          cat > release-notes.md <<EOF
+          Reproducible Android Prefab native dependencies for [capullo-tech/lib-snapcast-android](https://github.com/capullo-tech/lib-snapcast-android).
+
+          ### Toolchain & Flags
+          - **Android NDK:** \`${NDK_VERSION}\` (minSdk / API \`${ANDROID_API}\`, STL \`${ANDROID_STL}\`)
+          - **ABIs:** \`armeabi-v7a\`, \`arm64-v8a\`, \`x86\`, \`x86_64\`
+          - **Compiler flags:** \`-Os -ffunction-sections -fdata-sections -fPIC\`
+
+          ### Packaged Libraries
+          | Library | Version | Notes |
+          | --- | --- | --- |
+          | OpenSSL | \`${OPENSSL_VERSION}\` | LTS; trimmed for TLS 1.2/1.3 + JWT (no QUIC/DTLS/TLS1.0/1.1/legacy/PQC/deprecated) |
+          | Boost | \`${BOOST_VERSION}\` | Header-only |
+          | FLAC | \`${FLAC_VERSION}\` | Packaged as \`libflac.a\` (\`flac::flac\`) |
+          | Ogg | \`${OGG_VERSION}\` | Static |
+          | Vorbis | \`${VORBIS_VERSION}\` | Decoder (\`libvorbis.a\`) |
+          | Opus | \`${OPUS_VERSION}\` | Static |
+          | SoXR | \`${SOXR_VERSION}\` | Static, no OpenMP |
+          | Oboe | \`${OBOE_VERSION}\` | Static, \`c++_static\` |
+
+          ### SHA-256 Checksums
+          \`\`\`
+          $(cat dist/SHA256SUMS.txt)
+          \`\`\`
+          EOF
+
+          gh release create "${TAG}" dist/*.aar dist/SHA256SUMS.txt \
+            --title "Snapcast Android Prefab Deps ${TAG}" \
+            --notes-file release-notes.md
